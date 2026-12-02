@@ -7,8 +7,12 @@ It uses no FAISS or hnswlib; those may only be used as reference points for reca
 
 ```bash
 cmake -S . -B build && cmake --build build -j
-./build/test_flat_index
-./build/bench_flat 100000 128 100 10
+ctest --test-dir build --output-on-failure   # all tests
+./build/bench_flat 100000 128 100 10          # single-query throughput
+./build/bench_batch                           # search() vs search_batch()
+
+./scripts/download_sift.sh                    # SIFT1M into data/sift/ (~160 MB download)
+./build/bench_sift 1000                       # recall + QPS on SIFT1M
 ```
 
 ## Layout
@@ -17,8 +21,19 @@ cmake -S . -B build && cmake --build build -j
 include/vdb/   headers (yours)
 src/           implementations (yours; CMake builds src/flat_index.cpp)
 tests/         dependency-free tests (auxiliary)
-bench/         throughput benchmarks (auxiliary)
+bench/         benchmarks, .fvecs/.ivecs loaders, recall harness (auxiliary)
+scripts/       dataset download
+data/          datasets (gitignored)
 ```
+
+## Results (Apple M2, one core)
+
+| Index | Dataset | QPS | R@1 | R@10 | R@100 |
+|---|---|---|---|---|---|
+| Flat (exact) | SIFT1M, 1000 queries | 79 | 0.992 | 0.999 | 0.9998 |
+
+Flat scores below 1.0 only because of exact distance ties in SIFT: every R@1 miss is at the
+same distance as the ground-truth neighbor. Flat's row is the recall ceiling.
 
 ## API the tests and benchmark expect
 
@@ -38,9 +53,9 @@ If you design it differently, update `tests/` and `bench/` to match.
 
 ## Roadmap
 
-1. **Flat index**: exact top-k with a bounded heap. *(in progress)*
-2. **Faster distance**: SIMD (NEON on Apple Silicon), and batching queries so the work becomes a matrix multiply.
-3. **Recall harness**: SIFT1M / random data; measure recall@k against Flat.
+1. **Flat index**: exact top-k with a bounded heap. *(done)*
+2. **Faster distance**: SIMD (NEON on Apple Silicon), and batching queries so the work becomes a matrix multiply. *(multiple accumulators + tiled batch done; register-blocked kernel optional)*
+3. **Recall harness**: SIFT1M / random data; measure recall@k against Flat. *(done)*
 4. **IVF**: k-means coarse quantizer, inverted lists, `nprobe` tuning.
 5. **HNSW**: layered navigable small-world graph (the core of most production vector DBs).
 6. **Quantization**: scalar (int8) and product quantization (PQ), IVF-PQ.

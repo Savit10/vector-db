@@ -12,7 +12,9 @@ endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native")
 
-add_library(vdb src/flat_index.cpp)
+# Every .cpp in src/ goes into the library; CONFIGURE_DEPENDS re-scans when files are added.
+file(GLOB VDB_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.cpp)
+add_library(vdb ${VDB_SOURCES})
 target_include_directories(vdb PUBLIC include)
 
 enable_testing()
@@ -30,3 +32,20 @@ add_test(NAME search_batch COMMAND test_search_batch)
 
 add_executable(bench_batch bench/bench_batch.cpp)
 target_link_libraries(bench_batch PRIVATE vdb)
+
+# Step 3: recall harness on SIFT1M (run scripts/download_sift.sh first).
+add_executable(test_eval tests/test_eval.cpp)
+target_link_libraries(test_eval PRIVATE vdb)
+add_test(NAME eval COMMAND test_eval)
+
+add_executable(bench_sift bench/bench_sift.cpp)
+target_link_libraries(bench_sift PRIVATE vdb)
+
+# Step 4: IVF. The test target appears once include/vdb/ivf_index.h exists
+# (re-run `cmake -S . -B build` after creating it). bench_sift adds IVF rows
+# automatically via __has_include.
+if(EXISTS ${CMAKE_SOURCE_DIR}/include/vdb/ivf_index.h)
+  add_executable(test_ivf_index tests/test_ivf_index.cpp)
+  target_link_libraries(test_ivf_index PRIVATE vdb)
+  add_test(NAME ivf_index COMMAND test_ivf_index)
+endif()
