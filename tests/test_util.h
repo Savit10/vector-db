@@ -50,3 +50,18 @@ inline std::vector<vdb::VectorId> sequential_ids(std::size_t n, vdb::VectorId st
     for (std::size_t i = 0; i < n; ++i) ids[i] = start + static_cast<vdb::VectorId>(i);
     return ids;
 }
+
+// `nclusters` well-separated Gaussian blobs: centers ~N(0, 10^2), points = center + N(0, 1).
+inline std::vector<float> clustered_vectors(std::size_t n, std::size_t dim, std::size_t nclusters,
+                                            unsigned seed) {
+    std::mt19937 rng(seed);
+    std::normal_distribution<float> nd;
+    std::vector<float> centers(nclusters * dim);
+    for (auto& c : centers) c = 10.0f * nd(rng);
+    std::vector<float> v(n * dim);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::size_t c = i % nclusters;
+        for (std::size_t j = 0; j < dim; ++j) v[i * dim + j] = centers[c * dim + j] + nd(rng);
+    }
+    return v;
+}

@@ -19,21 +19,6 @@
 
 using namespace vdb;
 
-// `nclusters` well-separated Gaussian blobs: centers ~N(0, 10^2), points = center + N(0, 1).
-static std::vector<float> clustered(std::size_t n, std::size_t dim, std::size_t nclusters,
-                                    unsigned seed) {
-    std::mt19937 rng(seed);
-    std::normal_distribution<float> nd;
-    std::vector<float> centers(nclusters * dim);
-    for (auto& c : centers) c = 10.0f * nd(rng);
-    std::vector<float> v(n * dim);
-    for (std::size_t i = 0; i < n; ++i) {
-        std::size_t c = i % nclusters;
-        for (std::size_t j = 0; j < dim; ++j) v[i * dim + j] = centers[c * dim + j] + nd(rng);
-    }
-    return v;
-}
-
 template <typename F>
 static bool throws(F&& f) {
     try { f(); } catch (const std::exception&) { return true; }
@@ -151,13 +136,13 @@ int main() {
 
     run("clustered data: a small nprobe already gives high recall", [] {
         const std::size_t n = 4000, dim = 32, nclusters = 8, nq = 50, k = 10;
-        auto data = clustered(n, dim, nclusters, 12);
+        auto data = clustered_vectors(n, dim, nclusters, 12);
         IVFIndex ivf(dim, nclusters);
         ivf.train(data.data(), n);
         ivf.add(data.data(), sequential_ids(n));
         FlatIndex flat(dim);
         flat.add(data.data(), sequential_ids(n));
-        auto queries = clustered(nq, dim, nclusters, 12); // same centers, fresh noise
+        auto queries = clustered_vectors(nq, dim, nclusters, 12); // same centers, fresh noise
         double r = recall_vs_flat(ivf, flat, queries, nq, dim, k, 2);
         std::printf("    recall@%zu with nprobe=2 of %zu: %.3f\n", k, nclusters, r);
         CHECK(r >= 0.8); // k-means should roughly recover the 8 blobs

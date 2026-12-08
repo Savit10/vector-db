@@ -49,3 +49,8 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/include/vdb/ivf_index.h)
   target_link_libraries(test_ivf_index PRIVATE vdb)
   add_test(NAME ivf_index COMMAND test_ivf_index)
 endif()
+
+# Step 4b: clustering (Lloyd vs e-means) for the IVF coarse quantizer.
+add_executable(test_clustering tests/test_clustering.cpp)
+target_link_libraries(test_clustering PRIVATE vdb)
+add_test(NAME clustering COMMAND test_clustering)

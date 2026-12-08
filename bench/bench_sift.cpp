@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 
 #include "eval.h"
@@ -57,29 +58,59 @@ int main(int argc, char** argv) {
 
 #ifdef VDB_HAVE_IVF
     // Train on the separate 100k learn set (never on the base or the queries), then add the base.
+    // One IVF per clustering method; only the centroids differ, so any recall/QPS gap is theirs.
     const std::size_t nlist = 1024; // ~sqrt(1M)
     FloatMatrix learn = read_fvecs(dir + "/sift_learn.fvecs");
-    IVFIndex ivf(base.dim, nlist);
 
-    auto t1 = std::chrono::steady_clock::now();
-    ivf.train(learn.data.data(), learn.n);
-    double train_s = seconds_since(t1);
-    auto t2 = std::chrono::steady_clock::now();
-    ivf.add(base.data.data(), ids);
-    double add_s = seconds_since(t2);
-    std::printf("\nIVF nlist=%zu: train %.1fs on %zu vectors, add %.1fs\n", nlist, train_s, learn.n,
-                add_s);
+    auto run_ivf = [&](const char* label, ClusteringParams params) {
+        IVFIndex ivf(base.dim, nlist, Metric::L2, params);
+        auto t1 = std::chrono::steady_clock::now();
+        try {
+            ivf.train(learn.data.data(), learn.n);
+        } catch (const std::logic_error& e) {
+            std::printf("\n%s: skipped (%s)\n", label, e.what());
+            return;
+        }
+        double train_s = seconds_since(t1);
+        double mse = kmeans_mse(learn.data.data(), learn.n, learn.dim, ivf.centroids());
+        auto t2 = std::chrono::steady_clock::now();
+        ivf.add(base.data.data(), ids);
+        double add_s = seconds_since(t2);
 
-    print_header();
-    for (std::size_t nprobe : {1, 2, 4, 8, 16, 32, 64, 128}) {
-        auto r = evaluate(
-            [&](const float* q, std::size_t n, std::size_t k) {
-                return ivf.search_batch(q, n, k, nprobe);
-            },
-            queries, gt, 100);
-        char name[64];
-        std::snprintf(name, sizeof name, "IVF%zu nprobe=%zu", nlist, nprobe);
-        print_row(name, r, queries.n);
+        // Imbalance: a big list makes every query that probes it slow.
+        std::size_t biggest = 0, empty = 0;
+        for (std::size_t c = 0; c < nlist; ++c) {
+            biggest = std::max(biggest, ivf.list_size(c));
+            empty += ivf.list_size(c) == 0;
+        }
+        const auto& st = ivf.train_stats();
+        std::printf("\nIVF%zu %s: train %.1fs (%zu updates, %zu revivals), learn-set MSE %.0f, "
+                    "add %.1fs\n  lists: max/mean %.2f, %zu empty\n",
+                    nlist, label, train_s, st.iterations, st.revivals, mse, add_s,
+                    static_cast<double>(biggest) * nlist / static_cast<double>(ivf.size()), empty);
+
+        print_header();
+        for (std::size_t nprobe : {1, 2, 4, 8, 16, 32, 64, 128}) {
+            auto r = evaluate(
+                [&](const float* q, std::size_t n, std::size_t k) {
+                    return ivf.search_batch(q, n, k, nprobe);
+                },
+                queries, gt, 100);
+            char name[64];
+            std::snprintf(name, sizeof name, "IVF%zu nprobe=%zu", nlist, nprobe);
+            print_row(name, r, queries.n);
+        }
+    };
+
+    ClusteringParams lloyd;  // 20 rounds max, seed 42
+    run_ivf("Lloyd", lloyd);
+    for (double epochs : {3.0, 5.0}) {
+        ClusteringParams em;
+        em.method = ClusteringMethod::Emeans;
+        em.emeans_epochs = epochs;
+        char label[32];
+        std::snprintf(label, sizeof label, "e-means %.0f epochs", epochs);
+        run_ivf(label, em);
     }
 #else
     std::printf("\n(IVF rows appear once include/vdb/ivf_index.h exists)\n");

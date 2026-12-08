@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "vdb/clustering.h"
 #include "vdb/flat_index.h"
 
 namespace vdb {
@@ -19,6 +20,8 @@ class IVFIndex {
         Metric metric_;
         std::size_t nlist_;
         bool trained_ = false;
+        ClusteringParams clustering_;
+        ClusteringStats train_stats_;
 
         std::vector<float> centroids_;      // nlist_ * dim_, row-major
         std::vector<InvertedList> lists_;   // size nlist_ once trained
@@ -33,10 +36,11 @@ class IVFIndex {
         std::vector<std::size_t> probe_lists(const float* query, std::size_t nprobe) const;
 
     public:
-        IVFIndex(std::size_t dim, std::size_t nlist, Metric metric = Metric::L2)
-            : dim_(dim), metric_(metric), nlist_(nlist) {}
+        IVFIndex(std::size_t dim, std::size_t nlist, Metric metric = Metric::L2,
+                 ClusteringParams clustering = {})
+            : dim_(dim), metric_(metric), nlist_(nlist), clustering_(clustering) {}
 
-        // Runs k-means on `n` training vectors to learn the centroids.
+        // Clusters `n` training vectors (clustering.method) to learn the centroids.
         // Throws std::invalid_argument if n < nlist. Does not add vectors.
         void train(const float* data, std::size_t n);
         bool is_trained() const { return trained_; }
@@ -54,6 +58,11 @@ class IVFIndex {
         std::size_t size() const { return ntotal_; }
         std::size_t nlist() const { return nlist_; }
         std::size_t dim() const { return dim_; }
+
+        const std::vector<float>& centroids() const { return centroids_; }  // nlist * dim
+        const ClusteringStats& train_stats() const { return train_stats_; }
+        // Number of vectors stored in list c (c < nlist; 0 before training).
+        std::size_t list_size(std::size_t c) const { return c < lists_.size() ? lists_[c].ids.size() : 0; }
 };
 
 }  // namespace vdb

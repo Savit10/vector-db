@@ -2,30 +2,10 @@
 
 #include <algorithm>
 #include <limits>
-#include <numeric>
 #include <queue>
-#include <random>
 #include <stdexcept>
 
 namespace vdb {
-
-namespace {
-
-constexpr std::size_t kKmeansIters = 20;
-constexpr unsigned kSeed = 42;
-
-// Index of the row in `centers` (nc rows of `dim`) closest to x under L2.
-std::size_t nearest_l2(const float* x, const float* centers, std::size_t nc, std::size_t dim) {
-    std::size_t best = 0;
-    float best_d = std::numeric_limits<float>::infinity();
-    for (std::size_t c = 0; c < nc; ++c) {
-        float d = l2_sq(x, centers + c * dim, dim);
-        if (d < best_d) { best_d = d; best = c; }
-    }
-    return best;
-}
-
-}  // namespace
 
 // The coarse quantizer always uses L2, whatever metric_ is. k-means' mean
 // update is the L2-optimal centre, and assigning by raw inner product would
@@ -47,71 +27,10 @@ std::vector<std::size_t> IVFIndex::probe_lists(const float* query, std::size_t n
 }
 
 void IVFIndex::train(const float* data, std::size_t n) {
-    if (nlist_ == 0) throw std::invalid_argument("IVFIndex: nlist must be > 0");
-    if (n < nlist_) throw std::invalid_argument("IVFIndex::train: need at least nlist training vectors");
-
-    std::mt19937 rng(kSeed);
-
-    // Init (Forgy): nlist distinct training points become the starting centroids.
-    std::vector<std::size_t> idx(n);
-    std::iota(idx.begin(), idx.end(), 0);
-    std::shuffle(idx.begin(), idx.end(), rng);
-    std::vector<float> cent(nlist_ * dim_);
-    for (std::size_t c = 0; c < nlist_; ++c)
-        std::copy_n(data + idx[c] * dim_, dim_, cent.data() + c * dim_);
-
-    std::vector<std::size_t> assign(n, nlist_);  // nlist_ = "unassigned"
-    std::vector<std::size_t> counts(nlist_);
-    std::vector<double> sums(nlist_ * dim_);     // double: summing ~100k floats loses precision
-
-    for (std::size_t iter = 0; iter < kKmeansIters; ++iter) {
-        // Assignment step: each point goes to its nearest centroid.
-        std::size_t changed = 0;
-        for (std::size_t i = 0; i < n; ++i) {
-            std::size_t c = nearest_l2(data + i * dim_, cent.data(), nlist_, dim_);
-            if (c != assign[i]) { assign[i] = c; ++changed; }
-        }
-        if (changed == 0) break;  // converged: centroids would not move
-
-        // Update step: each centroid moves to the mean of its points.
-        std::fill(counts.begin(), counts.end(), 0);
-        std::fill(sums.begin(), sums.end(), 0.0);
-        for (std::size_t i = 0; i < n; ++i) {
-            std::size_t c = assign[i];
-            ++counts[c];
-            const float* x = data + i * dim_;
-            double* s = sums.data() + c * dim_;
-            for (std::size_t j = 0; j < dim_; ++j) s[j] += x[j];
-        }
-        for (std::size_t c = 0; c < nlist_; ++c) {
-            if (counts[c] == 0) continue;
-            float* dst = cent.data() + c * dim_;
-            const double* s = sums.data() + c * dim_;
-            for (std::size_t j = 0; j < dim_; ++j) dst[j] = static_cast<float>(s[j] / counts[c]);
-        }
-
-        // Empty clusters: split the currently largest cluster in two. The empty
-        // centroid becomes a slightly perturbed copy of the big one (and the big
-        // one is nudged the opposite way), so the next assignment step divides
-        // that cluster's points between them. Same trick FAISS uses.
-        constexpr float kEps = 1.0f / 1024.0f;
-        for (std::size_t c = 0; c < nlist_; ++c) {
-            if (counts[c] != 0) continue;
-            std::size_t big = static_cast<std::size_t>(
-                std::max_element(counts.begin(), counts.end()) - counts.begin());
-            float* src = cent.data() + big * dim_;
-            float* dst = cent.data() + c * dim_;
-            for (std::size_t j = 0; j < dim_; ++j) {
-                float sign = (j % 2 == 0) ? 1.0f : -1.0f;
-                dst[j] = src[j] * (1.0f + sign * kEps);
-                src[j] = src[j] * (1.0f - sign * kEps);
-            }
-            counts[c] = counts[big] / 2;
-            counts[big] -= counts[c];
-        }
-    }
-
-    centroids_ = std::move(cent);
+    // kmeans() validates nlist > 0 and n >= nlist, throwing std::invalid_argument.
+    ClusteringStats stats;
+    centroids_ = kmeans(data, n, dim_, nlist_, clustering_, &stats);
+    train_stats_ = stats;
     lists_.assign(nlist_, InvertedList{});
     ntotal_ = 0;
     trained_ = true;
